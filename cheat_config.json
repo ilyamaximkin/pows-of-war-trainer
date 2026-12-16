@@ -1,0 +1,40 @@
+{
+  "_help": "pawn_* = stats for every owned pawn (null = don't change). resources = currency indexes: money(0), discet(6), pawnexp(7), wpnexp(8), event/keycards(12); can also use numeric index. weapon_lvl = level for owned weapons. no_klin = disable weapon JAMS (stuck rounds) for PLAYER pawns only, in tactical and auto battles; enemies can still jam. live.* = weapon stats patched in game memory (game must be running). live_all_weapons=true also buffs enemy weapons - careful.",
+
+  "pawn_eva": 100,
+  "pawn_lvl": null,
+  "pawn_max_hp": null,
+  "pawn_hp": null,
+  "pawn_exp": null,
+  "pawn_kills": null,
+  "pawn_love": 100,
+  "pawn_usability": null,
+  "currency": null,
+  "resources": {
+    "money": 1000000,
+    "discet": 1000000,
+    "pawnexp": 500000,
+    "wpnexp": 500000,
+    "event": 500
+  },
+  "weapon_lvl": null,
+  "no_klin": true,
+
+  "live_all_weapons": false,
+  "live": {
+    "damage": 9999,
+    "b_damage": 9999,
+    "range": 99,
+    "b_range": 99,
+    "accuracy": 100,
+    "firespeed": 999,
+    "durability": 999,
+    "strength": null,
+    "eva": 100,
+    "ammo": null,
+    "shoot_time": 0.01,
+    "reload_time": 0.01,
+    "klin_time": 0.01,
+    "lvl_multiplex": null
+  }
+}

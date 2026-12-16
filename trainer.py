@@ -338,7 +338,7 @@ class Trainer(tk.Tk):
                 self.after(0, lambda: self.log('connected OK'))
             except Exception as e:
                 self.after(0, lambda: self.lbl_status.configure(text='ошибка'))
-                self.after(0, lambda: self.log('ERROR: %s' % e))
+                self.after(0, lambda e=e: self.log('ERROR: %s' % e))
         threading.Thread(target=work, daemon=True).start()
 
     def need_conn(self):
