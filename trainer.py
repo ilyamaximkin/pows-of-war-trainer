@@ -394,7 +394,7 @@ class Trainer(tk.Tk):
 
         cf = ttk.LabelFrame(f, text='CharData (по типу персонажа = char_id)', padding=6)
         cf.pack(fill='x', padx=6, pady=4)
-        cv = ttk.Canvas(cf, height=180)
+        cv = tk.Canvas(cf, height=180)
         sb = ttk.Scrollbar(cf, orient='vertical', command=cv.yview)
         inner = ttk.Frame(cv)
         inner.bind('<Configure>', lambda e: cv.configure(scrollregion=cv.bbox('all')))
@@ -486,7 +486,7 @@ class Trainer(tk.Tk):
     def _build_resources(self, f):
         lf = ttk.LabelFrame(f, text='ag_player_values (0-%d)' % (RES_COUNT - 1), padding=6)
         lf.pack(fill='both', expand=True, padx=6, pady=4)
-        cv = ttk.Canvas(lf)
+        cv = tk.Canvas(lf)
         sb = ttk.Scrollbar(lf, orient='vertical', command=cv.yview)
         inner = ttk.Frame(cv)
         inner.bind('<Configure>', lambda e: cv.configure(scrollregion=cv.bbox('all')))
@@ -529,7 +529,7 @@ class Trainer(tk.Tk):
     def _build_weapons(self, f):
         lf = ttk.LabelFrame(f, text='Статы оружия (WpnData)', padding=6)
         lf.pack(fill='x', padx=6, pady=4)
-        cv = ttk.Canvas(lf, height=200)
+        cv = tk.Canvas(lf, height=200)
         sb = ttk.Scrollbar(lf, orient='vertical', command=cv.yview)
         inner = ttk.Frame(cv)
         inner.bind('<Configure>', lambda e: cv.configure(scrollregion=cv.bbox('all')))
