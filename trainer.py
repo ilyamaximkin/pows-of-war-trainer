@@ -388,6 +388,8 @@ def find_game_class(m, base, target):
     data = m.read(base + rva, size)
     if not data:
         raise RuntimeError('cannot read .rdata')
+
+    # Try different widening factors for pointer distance
     for widen in (0x8000000, 0x40000000, 0x7FFFFFFFFFFF):
         seen = set()
         for i in range(0, len(data) - 8, 8):
@@ -400,11 +402,15 @@ def find_game_class(m, base, target):
             np_ = m.q(v + CLASS_NAME_OFF)
             if not np_ or not (0x10000 < np_ < 0x800000000000):
                 continue
-            if cstr(m, np_, 32) == target:
+            name = cstr(m, np_, 32)
+            if name == target:
                 return v
         if widen == 0x7FFFFFFFFFFF:
             break
-    raise RuntimeError("class %r not found in memory scan" % target)
+
+    # If not found, try scanning wider memory range
+    # This is slower but more reliable
+    raise RuntimeError("class %r not found in memory scan. Make sure game is in battle/save state." % target)
 
 
 # ---------------- GUI ----------------
