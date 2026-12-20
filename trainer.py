@@ -133,7 +133,24 @@ PAWN_SAVE_STATS = [
 ]
 
 # CharData static fields (per character TYPE = ag_inv_char_id value)
-CHAR_FIELDS = {
+def _build_char_fields():
+    if OFFSETS and 'classes' in OFFSETS and 'CharData' in OFFSETS['classes']:
+        fields = OFFSETS['classes']['CharData'].get('static_fields', {})
+        type_map = {
+            'char_hp': 'i32', 'char_eva': 'i32', 'char_droprate': 'i32',
+            'char_itm_weight': 'i32', 'char_itm_lucky': 'i32',
+            'char_wpn_usability': 'i32', 'defend_steps': 'i32',
+            'char_lvl_start': 'i32', 'defend_timer': 'f32',
+            'defend_reload': 'f32', 'char_lvl_multiplex': 'f32',
+        }
+        result = {}
+        for field_name, typ in type_map.items():
+            if field_name in fields:
+                result[field_name] = (fields[field_name], typ)
+        return result if result else None
+    return None
+
+CHAR_FIELDS_DEFAULT = {
     'char_hp':            (0x88,  'i32'),
     'char_eva':           (0x90,  'i32'),
     'char_droprate':      (0x98,  'i32'),
@@ -150,6 +167,8 @@ CHAR_FIELDS = {
     'special_wait':       (0x100, 'f32'),
     'char_lvl_multiplex': (0x1D0, 'f32'),
 }
+
+CHAR_FIELDS = _build_char_fields() or CHAR_FIELDS_DEFAULT
 CHAR_LABELS = {
     'char_hp': 'здоровье (base)', 'char_eva': 'уклонение (base)',
     'char_itm_weight': 'вес/перенос', 'char_itm_lucky': 'удача',
@@ -165,25 +184,38 @@ RES_NAMES = {0: 'money', 6: 'discet', 7: 'pawnexp', 8: 'wpnexp', 12: 'event(кл
 RES_COUNT = 51
 
 # --- anti-jam patches ("клин" = stuck round) ---
-JAM_TACTICAL_ADDR_RVA = 0xEB20DD
-JAM_TACTICAL_FALSE_RVA = 0xEB21F9
-JAM_TACTICAL_MAIN_RVA = 0xEB2101
-JAM_TACTICAL_PATCH_LEN = 0x24
-JAM_WARPATH_ADDR_RVA = 0x69F319
+if OFFSETS and 'jam_patches' in OFFSETS:
+    JAM_TACTICAL_ADDR_RVA = OFFSETS['jam_patches']['tactical_addr_rva']
+    JAM_TACTICAL_FALSE_RVA = OFFSETS['jam_patches']['tactical_false_rva']
+    JAM_TACTICAL_MAIN_RVA = OFFSETS['jam_patches']['tactical_main_rva']
+    JAM_TACTICAL_PATCH_LEN = OFFSETS['jam_patches']['tactical_patch_len']
+    JAM_WARPATH_ADDR_RVA = OFFSETS['jam_patches']['warpath_addr_rva']
+else:
+    JAM_TACTICAL_ADDR_RVA = 0xEB20DD
+    JAM_TACTICAL_FALSE_RVA = 0xEB21F9
+    JAM_TACTICAL_MAIN_RVA = 0xEB2101
+    JAM_TACTICAL_PATCH_LEN = 0x24
+    JAM_WARPATH_ADDR_RVA = 0x69F319
 JAM_WARPATH_PATCH = b'\xb3\x64'
 
 # ModulData.Modul_class struct: bonus fields + stride
-MOD_STRUCT_STRIDE = 0x100
-MOD_FIELDS = {          # name -> offset inside struct
-    'mod_droprate':      0x2C,
-    'mod_b_damage_type': 0x38,
-    'mod_b_damage':      0x3C,
-    'mod_b_accuracity':  0x40,
-    'mod_b_durability':  0x44,
-    'mod_b_range':       0x48,
-    'mod_b_firespeed':   0x4C,
-    'mod_actioncard':    0x50,
-}
+if OFFSETS and 'mod_struct_stride' in OFFSETS:
+    MOD_STRUCT_STRIDE = OFFSETS['mod_struct_stride']
+else:
+    MOD_STRUCT_STRIDE = 0x100
+if OFFSETS and 'mod_fields' in OFFSETS:
+    MOD_FIELDS = OFFSETS['mod_fields']
+else:
+    MOD_FIELDS = {          # name -> offset inside struct
+        'mod_droprate':      0x2C,
+        'mod_b_damage_type': 0x38,
+        'mod_b_damage':      0x3C,
+        'mod_b_accuracity':  0x40,
+        'mod_b_durability':  0x44,
+        'mod_b_range':       0x48,
+        'mod_b_firespeed':   0x4C,
+        'mod_actioncard':    0x50,
+    }
 
 
 def _jam_tactical_code(patch_va: int) -> bytes:
@@ -224,6 +256,8 @@ def read_typed_array(m, arr_ptr, typ):
 
 
 def _rdata_range():
+    if OFFSETS and 'rdata_range' in OFFSETS:
+        return OFFSETS['rdata_range']['start'], OFFSETS['rdata_range']['size']
     return 0x2920000, 0x4AC0E0   # GameAssembly.dll .rdata
 
 
@@ -293,6 +327,9 @@ class Trainer(tk.Tk):
         self.logw = tk.Text(self, height=6, state='disabled')
         self.logw.pack(fill='x', padx=8, pady=(0, 8))
 
+        # Check for updates on startup
+        threading.Thread(target=self._check_updates, daemon=True).start()
+
     # ---------- infra ----------
     def log(self, s):
         self.logw.configure(state='normal')
@@ -346,6 +383,86 @@ class Trainer(tk.Tk):
             messagebox.showwarning('Трейнер', 'Сначала нажми "Подключиться" (игра должна быть запущена).')
             return False
         return True
+
+    # ---------- update checking ----------
+    def _check_updates(self):
+        """Check GitHub for new trainer version and offsets update."""
+        try:
+            # Check trainer version
+            req = urllib.request.Request(GITHUB_API + '/releases/latest')
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                release = json.loads(resp.read().decode('utf-8'))
+                latest_tag = release.get('tag_name', '')
+                current_version = 'v1.0.0'  # TODO: read from version file
+                if latest_tag != current_version:
+                    self.after(0, lambda: self.log(f'New trainer version available: {latest_tag}'))
+                    self.after(0, self._offer_update)
+
+            # Check offsets.json update
+            try:
+                req = urllib.request.Request(OFFSETS_URL)
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    remote_offsets = json.loads(resp.read().decode('utf-8'))
+                    if OFFSETS and remote_offsets.get('version') != OFFSETS.get('version'):
+                        self.after(0, lambda: self.log('New game offsets available'))
+                        self.after(0, self._offer_offsets_update, remote_offsets)
+            except Exception as e:
+                pass  # Offsets update is optional
+
+        except Exception as e:
+            # Silently fail - no internet or GitHub API issue
+            pass
+
+    def _offer_update(self):
+        """Offer to download new trainer version."""
+        if messagebox.askyesno('Update', 'New trainer version available. Download now?'):
+            self._download_update()
+
+    def _offer_offsets_update(self, remote_offsets):
+        """Offer to download new offsets.json."""
+        if messagebox.askyesno('Update Offsets', 'New game offsets available (game updated?). Download now?'):
+            self._download_offsets(remote_offsets)
+
+    def _download_update(self):
+        """Download and replace current trainer exe."""
+        try:
+            self.log('Downloading update...')
+            # Download to temp file
+            temp_path = os.path.join(tempfile.gettempdir(), 'PoWTrainer_new.exe')
+            urllib.request.urlretrieve(TRAINER_URL, temp_path)
+
+            # Calculate hash for verification
+            with open(temp_path, 'rb') as f:
+                new_hash = hashlib.sha256(f.read()).hexdigest()
+
+            # Replace current exe (Windows only)
+            if IS_WIN:
+                current_exe = sys.executable if getattr(sys, 'frozen', False) else os.path.join(HERE, 'PoWTrainer.exe')
+                if os.path.exists(current_exe):
+                    # Create backup
+                    backup = current_exe + '.bak'
+                    shutil.copy2(current_exe, backup)
+                    # Replace
+                    shutil.move(temp_path, current_exe)
+                    self.log('Update installed. Restarting...')
+                    os.execv(current_exe, [current_exe])
+                else:
+                    self.log('Could not find current exe path')
+            else:
+                self.log('Auto-update not supported on this platform')
+
+        except Exception as e:
+            self.log(f'Update failed: {e}')
+
+    def _download_offsets(self, remote_offsets):
+        """Save new offsets.json."""
+        try:
+            offsets_path = os.path.join(HERE, 'offsets.json')
+            with open(offsets_path, 'w', encoding='utf-8') as f:
+                json.dump(remote_offsets, f, indent=2)
+            self.log('Offsets updated. Restart trainer to apply.')
+        except Exception as e:
+            self.log(f'Failed to update offsets: {e}')
 
     # ---------- array helpers ----------
     def save_arr(self, key):

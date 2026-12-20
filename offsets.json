@@ -1,0 +1,96 @@
+{
+  "version": "1.0.4.6",
+  "last_updated": "2026-12-16",
+  "wpn_slot_rva": 4286824,
+  "class_name_off": 16,
+  "static_fields_off": 184,
+  "rdata_range": {
+    "start": 4260352,
+    "size": 4902368
+  },
+  "classes": {
+    "WpnData": {
+      "rva": 15735408,
+      "static_fields": {
+        "wpn_damage": 152,
+        "wpn_ammo": 160,
+        "wpn_range": 184,
+        "wpn_reload_time": 200,
+        "wpn_shoot_time": 208,
+        "wpn_klin_time": 216,
+        "wpn_eva": 224,
+        "wpn_strength": 304,
+        "wpn_b_damage": 424,
+        "wpn_b_accuracity": 432,
+        "wpn_b_durability": 440,
+        "wpn_b_range": 448,
+        "wpn_b_firespeed": 456,
+        "wpn_lvl_start": 976,
+        "wpn_lvl_multiplex": 984,
+        "ignore_eva": 232,
+        "can_defend": 312,
+        "can_defend_restore": 320,
+        "ignore_shield": 344,
+        "explosive": 352,
+        "autoreload": 384
+      }
+    },
+    "Save": {
+      "rva": 15731200,
+      "static_fields": {
+        "ag_inv_char_id": 144,
+        "ag_inv_char_hp": 232,
+        "ag_inv_char_eva": 240,
+        "ag_inv_char_max_hp": 256,
+        "ag_inv_char_usability": 264,
+        "ag_inv_char_lvl": 352,
+        "ag_inv_char_exp": 368,
+        "ag_inv_char_kills": 376,
+        "ag_inv_char_love": 384,
+        "ag_inv_wpn_id": 416,
+        "ag_inv_wpn_lvl": 560,
+        "ag_player_values": 624
+      }
+    },
+    "CharData": {
+      "rva": 15740928,
+      "static_fields": {
+        "char_hp": 136,
+        "char_eva": 144,
+        "char_droprate": 152,
+        "char_itm_weight": 176,
+        "char_itm_lucky": 184,
+        "char_wpn_usability": 192,
+        "defend_timer": 200,
+        "defend_reload": 208,
+        "defend_steps": 216,
+        "char_lvl_start": 456,
+        "char_lvl_multiplex": 464
+      }
+    },
+    "ModulData": {
+      "rva": 15745536,
+      "static_fields": {
+        "mod": 0
+      }
+    }
+  },
+  "jam_patches": {
+    "tactical_addr_rva": 15409373,
+    "tactical_false_rva": 15409657,
+    "tactical_main_rva": 15409409,
+    "tactical_patch_len": 36,
+    "warpath_addr_rva": 6943513
+  },
+  "mod_struct_stride": 256,
+  "mod_fields": {
+    "mod_droprate": 44,
+    "mod_b_damage_type": 56,
+    "mod_b_damage": 60,
+    "mod_b_accuracity": 64,
+    "mod_b_durability": 68,
+    "mod_b_range": 72,
+    "mod_b_firespeed": 76,
+    "mod_actioncard": 80
+  }
+}

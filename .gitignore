@@ -3,3 +3,9 @@ dist/
 __pycache__/
 *.spec
 PoWTrainer.exe
+cheat_config.json
+max_evasion_pawns_of_war.bat
+powsave_cheat.bat
+powsave_cheat.py
+powsave_patch.py
+trainer.bat
