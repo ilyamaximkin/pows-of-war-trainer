@@ -4,7 +4,7 @@
 #  Windows + Linux (best effort). Game must be RUNNING.
 #  All edits are in-memory only; nothing is written to disk.
 # ============================================================
-import sys, os, struct, threading, tkinter as tk
+import sys, os, struct, threading, tkinter as tk, json, urllib.request, hashlib, tempfile, shutil
 from tkinter import ttk, messagebox
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -375,7 +375,7 @@ class Trainer(tk.Tk):
                 self.after(0, lambda: self.log('connected OK'))
             except Exception as e:
                 self.after(0, lambda: self.lbl_status.configure(text='ошибка'))
-                self.after(0, lambda e=e: self.log('ERROR: %s' % e))
+                self.after(0, lambda: self.log('ERROR: %s' % e))
         threading.Thread(target=work, daemon=True).start()
 
     def need_conn(self):
