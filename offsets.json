@@ -1,13 +1,6 @@
 {
   "version": "1.0.4.6",
-  "last_updated": "2026-12-16",
-  "wpn_slot_rva": 4286824,
-  "class_name_off": 16,
-  "static_fields_off": 184,
-  "rdata_range": {
-    "start": 4260352,
-    "size": 4902368
-  },
+  "last_updated": "2026-12-20",
   "classes": {
     "WpnData": {
       "rva": 15735408,
@@ -74,13 +67,6 @@
         "mod": 0
       }
     }
-  },
-  "jam_patches": {
-    "tactical_addr_rva": 15409373,
-    "tactical_false_rva": 15409657,
-    "tactical_main_rva": 15409409,
-    "tactical_patch_len": 36,
-    "warpath_addr_rva": 6943513
   },
   "mod_struct_stride": 256,
   "mod_fields": {

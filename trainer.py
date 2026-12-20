@@ -61,6 +61,189 @@ else:
     find_pid = _linux_find_pid
     get_module_base = _linux_module_base
 
+# ---------------- memory scanning (class resolution) ----------------
+import math
+try:
+    import numpy as _np
+except Exception:
+    _np = None
+
+POW_CLASSES = ['WpnData', 'Save', 'CharData', 'ModulData']
+MEM_PRIVATE = 0x20000
+MEM_IMAGE = 0x1000000
+CHUNK = 16 * 1024 * 1024
+
+if IS_WIN:
+    import ctypes
+    from ctypes import wintypes
+    _k32 = ctypes.windll.kernel32
+
+    class _MBI(ctypes.Structure):
+        _fields_ = [('BaseAddress', ctypes.c_void_p), ('AllocationBase', ctypes.c_void_p),
+                    ('AllocationProtect', wintypes.DWORD), ('RegionSize', ctypes.c_size_t),
+                    ('State', wintypes.DWORD), ('Protect', wintypes.DWORD), ('Type', wintypes.DWORD)]
+
+    def enum_regions(m):
+        regions = []
+        a = 0
+        mbi = _MBI()
+        while a < 0x7FFFFFFFFFFF:
+            r = _k32.VirtualQueryEx(m.h, ctypes.c_void_p(a), ctypes.byref(mbi), ctypes.sizeof(mbi))
+            if not r:
+                break
+            base = mbi.BaseAddress or 0
+            size = mbi.RegionSize or 0
+            if mbi.State == 0x1000 and size > 0 and (mbi.Protect & 0xEE):
+                regions.append((base, size, mbi.Protect, mbi.Type))
+            a = base + size
+            if size == 0:
+                break
+        return regions
+else:
+    enum_regions = lambda m: []
+
+
+def _scan_regions(m, regions, needles, progress=None):
+    hits = {nd: [] for nd in needles}
+    total = sum(s for _, s, *_ in regions)
+    done = 0
+    for base, size, prot, ty in regions:
+        off = 0
+        while off < size:
+            n = min(CHUNK, size - off)
+            data = m.read(base + off, n)
+            if not data:
+                break
+            for nd in needles:
+                i = data.find(nd)
+                while i >= 0:
+                    hits[nd].append(base + off + i)
+                    i = data.find(nd, i + 1)
+            off += n
+        done += size
+        if progress:
+            progress(done, total)
+    return hits
+
+
+def scan_ptrs(m, regions, ptr_values, progress=None):
+    """Find 8-byte pointer values (8-aligned). Returns {ptr_value: [locs]}."""
+    hits = {v: [] for v in ptr_values}
+    if _np is None:
+        nd2v = {struct.pack('<Q', v): v for v in ptr_values}
+        raw = _scan_regions(m, regions, list(nd2v), progress)
+        for nd, locs in raw.items():
+            hits[nd2v[nd]] = locs
+        return hits
+    needle_arr = _np.array(sorted(set(ptr_values)), dtype=_np.uint64)
+    total = sum(s for _, s, *_ in regions)
+    done = 0
+    for base, size, prot, ty in regions:
+        off = 0
+        while off + 8 <= size:
+            n = min(CHUNK, size - off)
+            data = m.read(base + off, n)
+            if not data:
+                break
+            usable = len(data) // 8 * 8
+            arr = _np.frombuffer(data[:usable], dtype=_np.uint64)
+            mask = _np.isin(arr, needle_arr)
+            for i in _np.nonzero(mask)[0]:
+                hits[int(arr[i])].append(base + off + int(i) * 8)
+            off += n
+        done += size
+        if progress:
+            progress(done, total)
+    return hits
+
+
+def cstr(m, addr, maxlen=64):
+    if not addr or addr < 0x10000:
+        return ''
+    b = m.read(addr, maxlen)
+    if not b:
+        return ''
+    s = b.split(b'\x00')[0]
+    try:
+        s = s.decode('ascii')
+        return s if s.isprintable() else ''
+    except Exception:
+        return ''
+
+
+def is_pow_klass(m, kaddr):
+    """Validate Il2CppClass candidate: name@+0x10 in POW_CLASSES,
+    element_class@+0x40==self, klass@+0x78==self."""
+    d = m.read(kaddr, 0x80)
+    if not d or len(d) < 0x80:
+        return False
+    name_ptr = struct.unpack_from('<Q', d, 0x10)[0]
+    nm = cstr(m, name_ptr, 48)
+    if nm not in POW_CLASSES:
+        return False
+    elem = struct.unpack_from('<Q', d, 0x40)[0]
+    selfk = struct.unpack_from('<Q', d, 0x78)[0]
+    return elem == kaddr and selfk == kaddr
+
+
+def resolve_pow_classes(m, log=print, progress=None):
+    """Full class resolution: name strings -> Il2CppClass -> static_fields.
+    Returns {class_name: static_fields_ptr}."""
+    regions = enum_regions(m)
+    if not regions:
+        raise RuntimeError('не удалось получить карту памяти')
+    # Phase A: find class-name strings (skip MEM_IMAGE)
+    str_regions = [r for r in regions if r[3] != MEM_IMAGE]
+    str_needles = {n.encode() + b'\x00': n for n in POW_CLASSES}
+    shits = _scan_regions(m, str_regions, list(str_needles), progress)
+    str_addrs = {n: shits.get(nd, []) for nd, n in str_needles.items()}
+    log('строки: ' + ', '.join('%s=%d' % (k, len(v)) for k, v in str_addrs.items()))
+    # Phase B: pointers to strings -> klass candidates (private regions)
+    priv = [r for r in regions if r[3] == MEM_PRIVATE]
+    all_strs = [a for v in str_addrs.values() for a in v]
+    str2name = {a: n for n, v in str_addrs.items() for a in v}
+    phits = scan_ptrs(m, priv, all_strs, progress)
+    klasses = {}
+    checked = set()
+    for sval, locs in phits.items():
+        for loc in locs:
+            kaddr = loc - 0x10
+            if kaddr in checked:
+                continue
+            checked.add(kaddr)
+            if is_pow_klass(m, kaddr):
+                nm = cstr(m, m.q(kaddr + 0x10))
+                klasses.setdefault(nm, []).append(kaddr)
+    log('классы: ' + ', '.join('%s=%d' % (k, len(v)) for k, v in klasses.items()))
+    # Phase C: pick klass per name whose static_fields yields a valid first array
+    result = {}
+    for name, klist in klasses.items():
+        best = None
+        for k in klist:
+            sf = m.q(k + 0xB8)
+            if not sf or sf < 0x10000:
+                continue
+            # sanity: first static field should be a pointer to an array object
+            arr = m.q(sf + 0x0)
+            if arr and 0x10000 < arr < 0x800000000000:
+                ln = m.read(arr + 0x18, 4)
+                if ln:
+                    l = struct.unpack('<i', ln)[0]
+                    if 0 <= l < 1000000:
+                        best = sf
+                        break
+        if best is None and klist:
+            # fallback: first klass with non-null static_fields
+            for k in klist:
+                sf = m.q(k + 0xB8)
+                if sf and sf > 0x10000:
+                    best = sf
+                    break
+        if best:
+            result[name] = best
+    log('static_fields: ' + ', '.join('%s=%#x' % (k, v) for k, v in result.items()))
+    return result
+
 # ---------------- class / field maps (Il2CppDumper dump.cs) ----------------
 # Default offsets embedded in code (fallback if offsets.json not found)
 DEFAULT_OFFSETS = {
@@ -300,19 +483,16 @@ RES_NAMES = {0: 'money', 6: 'discet', 7: 'pawnexp', 8: 'wpnexp', 12: 'event(кл
 RES_COUNT = 51
 
 # --- anti-jam patches ("клин" = stuck round) ---
-if OFFSETS and 'jam_patches' in OFFSETS:
-    JAM_TACTICAL_ADDR_RVA = OFFSETS['jam_patches']['tactical_addr_rva']
-    JAM_TACTICAL_FALSE_RVA = OFFSETS['jam_patches']['tactical_false_rva']
-    JAM_TACTICAL_MAIN_RVA = OFFSETS['jam_patches']['tactical_main_rva']
-    JAM_TACTICAL_PATCH_LEN = OFFSETS['jam_patches']['tactical_patch_len']
-    JAM_WARPATH_ADDR_RVA = OFFSETS['jam_patches']['warpath_addr_rva']
-else:
-    JAM_TACTICAL_ADDR_RVA = 0xEB20DD
-    JAM_TACTICAL_FALSE_RVA = 0xEB21F9
-    JAM_TACTICAL_MAIN_RVA = 0xEB2101
-    JAM_TACTICAL_PATCH_LEN = 0x24
-    JAM_WARPATH_ADDR_RVA = 0x69F319
-JAM_WARPATH_PATCH = b'\xb3\x64'
+# --- anti-jam patches ("клин" = stuck round), build 1.0.4.6 ---
+# ShouldWeaponJam (sys_unit_logic, side@0x30): entry jmp -> code cave that
+# returns false for player side, continues original code for enemies.
+# FightWeaponJamChancePercent: force ebx=100 (reliability) on player branch.
+JAM_ENTRY_RVA = 0xEB6E40      # ShouldWeaponJam entry (push rbx; sub rsp,0x30 = 5 bytes)
+JAM_CAVE_RVA = 0x1D22902      # code cave (46 bytes of padding)
+JAM_RET_FALSE_RVA = 0xEB6F69  # xor al,al; add rsp,0x30; pop rbx; ret
+JAM_CONT_RVA = 0xEB6E46       # continue original (init flag check)
+JAM_WARPATH_RVA = 0x6A2444    # call+mov ebx,eax -> mov ebx,100; nop;nop
+JAM_WARPATH_PATCH = b'\xbb\x64\x00\x00\x00\x90\x90'
 
 # ModulData.Modul_class struct: bonus fields + stride
 if OFFSETS and 'mod_struct_stride' in OFFSETS:
@@ -334,16 +514,23 @@ else:
     }
 
 
-def _jam_tactical_code(patch_va: int) -> bytes:
-    p = bytearray(b'\x48\x8b\xd9')
-    p += b'\x80\x7b\x30\x00'
-    p += b'\x0f\x85\x00\x00\x00\x00'
-    p += b'\xe9\x00\x00\x00\x00'
-    rel_jne = (0x180000000 + JAM_TACTICAL_FALSE_RVA) - (patch_va + 13)
-    rel_jmp = (0x180000000 + JAM_TACTICAL_MAIN_RVA) - (patch_va + 18)
-    p[9:13] = struct.pack('<i', rel_jne)
-    p[14:18] = struct.pack('<i', rel_jmp)
-    return bytes(p)
+def _rel32(site_rva, target_rva):
+    return struct.pack('<i', target_rva - (site_rva + 5))
+
+
+def _jam_tactical_code():
+    """Entry jmp + cave code. Returns (entry_patch, cave_code)."""
+    cave = bytearray()
+    cave += b'\x53'                          # push rbx
+    cave += b'\x48\x83\xec\x30'              # sub rsp,0x30
+    cave += b'\x48\x8b\xd9'                  # mov rbx,rcx
+    cave += b'\x80\x79\x30\x00'              # cmp byte [rcx+0x30],0  (side)
+    # jne -> ret_false ; next ip = cave+18
+    cave += b'\x0f\x85' + struct.pack('<i', JAM_RET_FALSE_RVA - (JAM_CAVE_RVA + 18))
+    # jmp -> cont ; next ip = cave+23
+    cave += b'\xe9' + struct.pack('<i', JAM_CONT_RVA - (JAM_CAVE_RVA + 23))
+    entry = b'\xe9' + _rel32(JAM_ENTRY_RVA, JAM_CAVE_RVA)
+    return entry, bytes(cave)
 
 
 # ---------------- memory helpers ----------------
@@ -471,29 +658,23 @@ class Trainer(tk.Tk):
                 if not base:
                     raise RuntimeError('GameAssembly.dll не найден')
                 m = Mem(pid)
-                cls = m.q(base + WPNDATA_CLASS_SLOT_RVA)
-                sf = m.q(cls + STATIC_FIELDS_OFF) if cls else None
-                if not sf:
+                self.after(0, lambda: self.lbl_status.configure(text='сканирую память (~2-4 мин)...'))
+                self.after(0, lambda: self.log('pid=%d base=%#x — resolving classes...' % (pid, base)))
+                sfs = resolve_pow_classes(
+                    m,
+                    log=lambda s: self.after(0, lambda s=s: self.log(s)),
+                    progress=lambda d, t: self.after(0, lambda d=d, t=t: self.lbl_status.configure(
+                        text='scan %d%%' % (int(100 * d / t) if t else 0))))
+                if 'WpnData' not in sfs or 'Save' not in sfs:
                     m.close()
-                    raise RuntimeError('WpnData не резолвится - зайди в бой/сейв и повтори')
-                sfs = {}
-                for cname in ('Save', 'CharData', 'ModulData'):
-                    try:
-                        k = find_game_class(m, base, cname)
-                        sfs[cname] = m.q(k + STATIC_FIELDS_OFF)
-                    except Exception as e:
-                        sfs[cname] = None
-                        self.after(0, lambda c=cname, e=e: self.log('warn: %s: %s' % (c, e)))
-                if not sfs.get('Save'):
-                    m.close()
-                    raise RuntimeError('Save class not resolved')
+                    raise RuntimeError('классы не резолвятся: %s' % ','.join(sfs.keys()))
                 self.m, self.base, self.pid = m, base, pid
-                self.wpn_sf = sf
+                self.wpn_sf = sfs['WpnData']
                 self.save_sf = sfs['Save']
-                self.char_sf = sfs['CharData']
-                self.mod_sf = sfs['ModulData']
+                self.char_sf = sfs.get('CharData')
+                self.mod_sf = sfs.get('ModulData')
                 self.after(0, lambda: self.lbl_status.configure(
-                    text='pid=%d base=%#x' % (pid, base)))
+                    text='pid=%d base=%#x OK' % (pid, base)))
                 self.after(0, lambda: self.log('connected OK'))
             except Exception as e:
                 self.after(0, lambda: self.lbl_status.configure(text='ошибка'))
@@ -911,10 +1092,10 @@ class Trainer(tk.Tk):
         if not self.need_conn():
             return
         try:
-            code = _jam_tactical_code(0x180000000 + JAM_TACTICAL_ADDR_RVA)
-            code = code + b'\x90' * (JAM_TACTICAL_PATCH_LEN - len(code))
-            self.m.write(self.base + JAM_TACTICAL_ADDR_RVA, code)
-            self.m.write(self.base + JAM_WARPATH_ADDR_RVA, JAM_WARPATH_PATCH)
+            entry, cave = _jam_tactical_code()
+            self.m.write(self.base + JAM_ENTRY_RVA, entry)
+            self.m.write(self.base + JAM_CAVE_RVA, cave)
+            self.m.write(self.base + JAM_WARPATH_RVA, JAM_WARPATH_PATCH)
             self.log('no_klin: клин отключён для пешек игрока')
         except Exception as e:
             self.log('ERROR no_klin: %s' % e)
